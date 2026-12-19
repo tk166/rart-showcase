@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RART Showcase — BRAS CR4 Real-Time 3D Spatial Audio (WASM)</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- 3D Viewport (hidden behind readiness gate until START is clicked) -->
+  <div id="viewport-wrap" class="viewport-hidden">
+    <canvas id="scene-canvas"></canvas>
+
+    <!-- Bottom centered seat interaction pill -->
+    <div id="seat-pill" class="seat-pill hidden"></div>
+
+    <!-- Floating collapsible HUD matching rart-ar -->
+    <aside id="hud-panel" class="hud-panel">
+      <div class="hud-header">
+        <div class="hud-title-col">
+          <span class="hud-badge">RART WASM · 1(2)+1(3)</span>
+          <h2 id="hud-room-title">BRAS CR4 Auditorium</h2>
+        </div>
+        <div class="lang-switch">
+          <button id="hud-lang-en" class="lang-btn active" type="button">EN</button>
+          <button id="hud-lang-zh" class="lang-btn" type="button">中文</button>
+        </div>
+      </div>
+
+      <div class="hud-body">
+        <div class="hud-meta" id="hud-room-meta">Volume: 8657 m³ | Mesh: 5136 tris</div>
+        <div class="hud-meta" id="hud-t60">T60 (125–4k): --</div>
+
+        <hr />
+        <div class="hud-meta mono" id="hud-listener">Listener (RART m): [8.50, 0.00, 1.01]</div>
+        <div class="hud-meta mono" id="hud-ypr">Head YPR: yaw +180.0° pitch +0.0°</div>
+        <div class="hud-meta mono" id="hud-stage-dir">Stage (Head): az +0.0° el +0.0° (8.5 m)</div>
+
+        <div class="hud-section-title" data-i18n="seatsTitle">Seats (click or press F):</div>
+        <div class="chip-row" id="hud-seats"></div>
+
+        <hr />
+        <div class="hud-section-title" data-i18n="audioTitle">Real-Time WASM Spatial Audio</div>
+        <div class="hud-meta" id="hud-audio-dev">WebAudio AudioWorklet · 48000 Hz · 128 smp</div>
+
+        <div class="hud-sub-title" data-i18n="trackTitle">Source Track (Lossless FLAC):</div>
+        <div class="chip-row" id="hud-tracks"></div>
+
+        <div class="btn-row">
+          <button id="btn-play" class="hud-btn" type="button">Pause (Space)</button>
+          <button id="btn-recenter" class="hud-btn" type="button">Recenter (R)</button>
+        </div>
+        <div class="btn-row">
+          <span class="hud-inline-lbl" data-i18n="channelCheck">Channel Check:</span>
+          <button id="btn-ping-l" class="hud-btn small" type="button">Ping L (Ch0)</button>
+          <button id="btn-ping-r" class="hud-btn small" type="button">Ping R (Ch1)</button>
+        </div>
+
+        <label class="slider-row">
+          <span class="slider-lbl" data-i18n="gainLbl">Gain (dB)</span>
+          <input id="sl-gain" type="range" min="-36" max="6" step="0.5" value="-1.0" />
+          <span class="slider-val mono" id="val-gain">-1.0</span>
+        </label>
+
+        <div class="hud-perf mono" id="hud-perf">WASM Bench: -- µs/blk | ILD: -- dB | Peak: -- dBFS</div>
+
+        <hr />
+        <div class="hud-section-title" data-i18n="speakersTitle">Speakers &amp; Measured Directivity:</div>
+        <div class="chip-row" id="hud-speakers"></div>
+        <div class="hud-meta mono cyan" id="hud-di">DI (125–4k): --</div>
+        <div class="hud-meta mono amber" id="hud-preamp">Power Preamp: +0.0 dB</div>
+
+        <!-- L100 Quadrex Grille Selector -->
+        <div id="l100-grille-box" class="sub-box hidden">
+          <div class="chip-row" id="hud-grilles"></div>
+        </div>
+
+        <!-- Line Array DSP Controls -->
+        <div id="array-dsp-box" class="sub-box">
+          <div class="hud-sub-title green" id="hud-dsp-title">Line Array Crossover &amp; PEQ (Sub Delay -- ms):</div>
+          <div class="chip-row" id="hud-sub-modes"></div>
+          <label class="slider-row">
+            <span class="slider-lbl" data-i18n="trimHeightLbl">Trim Height (m)</span>
+            <input id="sl-trim-h" type="range" min="3.25" max="7.00" step="0.05" value="3.25" />
+            <span class="slider-val mono" id="val-trim-h">3.25</span>
+          </label>
+          <label class="slider-row">
+            <span class="slider-lbl" data-i18n="xoverLbl">LR4 Crossover (Hz)</span>
+            <input id="sl-xover" type="range" min="60" max="120" step="1" value="80" />
+            <span class="slider-val mono" id="val-xover">80</span>
+          </label>
+          <label class="slider-row">
+            <span class="slider-lbl" data-i18n="subTrimLbl">Sub Trim (dB)</span>
+            <input id="sl-sub-trim" type="range" min="-6" max="9" step="0.5" value="2.0" />
+            <span class="slider-val mono" id="val-sub-trim">+2.0</span>
+          </label>
+          <label class="slider-row">
+            <span class="slider-lbl" data-i18n="hfAirLbl">HF Air PEQ (dB)</span>
+            <input id="sl-hf-air" type="range" min="-4" max="6" step="0.5" value="1.5" />
+            <span class="slider-val mono" id="val-hf-air">+1.5</span>
+          </label>
+        </div>
+
+        <div class="chip-row" id="hud-layouts"></div>
+        <div id="stereo-geom-box">
+          <label class="slider-row">
+            <span class="slider-lbl" data-i18n="spacingLbl">Spacing (m)</span>
+            <input id="sl-spacing" type="range" min="1.8" max="15.0" step="0.1" value="13.5" />
+            <span class="slider-val mono" id="val-spacing">13.5</span>
+          </label>
+          <label class="slider-row">
+            <span class="slider-lbl" data-i18n="toeinLbl">Toe-in (°)</span>
+            <input id="sl-toein" type="range" min="0" max="45" step="0.5" value="6.0" />
+            <span class="slider-val mono" id="val-toein">6.0</span>
+          </label>
+          <button id="btn-auto-toein" class="hud-btn small full" type="button" data-i18n="autoToein">
+            Auto Toe-in → Sweet Spot (MP1)
+          </button>
+        </div>
+
+        <hr />
+        <label class="slider-row">
+          <span class="slider-lbl" data-i18n="fovLbl">Vertical FOV (°)</span>
+          <input id="sl-fov" type="range" min="45" max="95" step="1" value="68" />
+          <span class="slider-val mono" id="val-fov">68</span>
+        </label>
+        <label class="check-row">
+          <input id="chk-gizmos" type="checkbox" checked />
+          <span data-i18n="showGizmos">Show Source &amp; Seat Gizmos</span>
+        </label>
+        <div class="hud-footnote" data-i18n="controlsHint">
+          WASD: Walk · Shift: Precision · Arrows/Drag: Look · F: Sit · Space: Play · R: Recenter · H: HUD
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Pre-Entry Readiness & Loading Gate (Scene hidden until START clicked) -->
+  <div id="splash-gate" class="splash-gate">
+    <div class="splash-inner">
+      <header class="splash-header">
+        <div>
+          <div class="splash-eyebrow">RART SPATIAL AUDIO ENGINE · WEBGL2 + WASM AUDIOWORKLET</div>
+          <h1 id="splash-title">BRAS CR4 Concert Hall Showcase</h1>
+          <p class="splash-subtitle" data-i18n="splashSub">
+            Real-time binaural room auralization (MoD-ART + Ray Tracing + SADIE II HRTF + 1(2) Sub-LF &amp; 1(3) FOA) running natively in WebAssembly.
+          </p>
+        </div>
+        <div class="lang-switch">
+          <button id="splash-lang-en" class="lang-btn active" type="button">EN</button>
+          <button id="splash-lang-zh" class="lang-btn" type="button">中文</button>
+        </div>
+      </header>
+
+      <!-- Firefox AudioWorklet Warning Banner (auto-revealed on Firefox) -->
+      <div id="firefox-warning" class="warn-banner hidden">
+        <div class="warn-icon">⚠</div>
+        <div>
+          <strong data-i18n="ffWarnTitle">Firefox AudioWorklet Compatibility Notice</strong>
+          <p data-i18n="ffWarnBody">
+            Mozilla Firefox is detected. Firefox's WebAudio AudioWorklet thread scheduling has known jitter and compatibility issues with real-time 128-sample WASM DSP. For glitch-free binaural audio, please use Chrome, Edge, or Safari.
+          </p>
+        </div>
+      </div>
+
+      <div class="splash-grid">
+        <!-- Left column: Detailed Asset Loading Progress -->
+        <section class="splash-card">
+          <div class="card-head">
+            <h3 data-i18n="loadCardTitle">1. Asset Loading Progress</h3>
+            <span id="overall-pct" class="mono accent">0%</span>
+          </div>
+          <div class="progress-track">
+            <div id="overall-bar" class="progress-fill" style="width: 0%"></div>
+          </div>
+          <div class="progress-sub mono" id="overall-bytes">Initializing fetch pipeline...</div>
+
+          <ul class="asset-list" id="asset-list">
+            <li data-stage="wasm"><span class="st-dot"></span><span class="st-name" data-i18n="stWasm">WASM Release DSP Core (1(2) Sub-LF + 1(3) FOA)</span><span class="st-stat mono">Pending</span></li>
+            <li data-stage="bundle"><span class="st-dot"></span><span class="st-name" data-i18n="stBundle">BRAS CR4 Acoustic Bundle (5,136 facets, MoD-ART)</span><span class="st-stat mono">Pending</span></li>
+            <li data-stage="hrtf"><span class="st-dot"></span><span class="st-name" data-i18n="stHrtf">SADIE II Binaural HRTF Dataset</span><span class="st-stat mono">Pending</span></li>
+            <li data-stage="speakers"><span class="st-dot"></span><span class="st-name" data-i18n="stSpeakers">Measured JBL Directivity (VTX A8+B18 · 4367 · L100)</span><span class="st-stat mono">Pending</span></li>
+            <li data-stage="textures"><span class="st-dot"></span><span class="st-name" data-i18n="stTextures">CC0 Architectural PBR Textures &amp; Wall Murals</span><span class="st-stat mono">Pending</span></li>
+            <li data-stage="audio"><span class="st-dot"></span><span class="st-name" data-i18n="stAudio">Lossless FLAC Tracks (String Quartet &amp; Pop-Rock)</span><span class="st-stat mono">Pending</span></li>
+          </ul>
+        </section>
+
+        <!-- Right column: Controls Guide + Single-Core WASM Benchmark -->
+        <div class="splash-right-col">
+          <section class="splash-card">
+            <div class="card-head">
+              <h3 data-i18n="ctrlCardTitle">2. Navigation &amp; Listening Controls</h3>
+              <span class="headphone-tag" data-i18n="headphoneTag">🎧 Headphones Recommended</span>
+            </div>
+            <div class="controls-grid">
+              <div class="ctrl-item">
+                <div class="key-cluster">
+                  <div class="key-row"><kbd>W</kbd></div>
+                  <div class="key-row"><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></div>
+                </div>
+                <div>
+                  <strong data-i18n="ctrlMoveTitle">Walk Around Hall</strong>
+                  <p data-i18n="ctrlMoveDesc">Move across aisles &amp; stage. Hold <kbd class="inline">Shift</kbd> for precision speed.</p>
+                </div>
+              </div>
+              <div class="ctrl-item">
+                <div class="key-cluster">
+                  <div class="key-row"><kbd>↑</kbd></div>
+                  <div class="key-row"><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd></div>
+                </div>
+                <div>
+                  <strong data-i18n="ctrlLookTitle">Head Tracking / Look Around</strong>
+                  <p data-i18n="ctrlLookDesc">Use Arrow keys or Drag mouse to rotate head (drives real-time binaural HRTF).</p>
+                </div>
+              </div>
+            </div>
+            <div class="quick-keys">
+              <span><kbd class="inline">F</kbd> <em data-i18n="qkSeat">Sit / Stand</em></span>
+              <span><kbd class="inline">Space</kbd> <em data-i18n="qkPlay">Play / Pause</em></span>
+              <span><kbd class="inline">R</kbd> <em data-i18n="qkRecenter">Face Stage</em></span>
+              <span><kbd class="inline">H</kbd> <em data-i18n="qkHud">Toggle HUD</em></span>
+            </div>
+          </section>
+
+          <section class="splash-card bench-card">
+            <div class="card-head">
+              <h3 data-i18n="benchCardTitle">3. Single-Core WASM Real-Time Benchmark</h3>
+              <span id="bench-badge" class="bench-badge pending" data-i18n="benchWaiting">Waiting...</span>
+            </div>
+            <p class="bench-desc" id="bench-desc" data-i18n="benchDescInit">
+              Will execute 80 continuous-rotation blocks of the 4-source CR4 VTX Line Array (48 kHz / 128 samples, 2,667 µs real-time budget) on your browser's single-core WASM engine.
+            </p>
+            <div class="bench-metrics">
+              <div class="metric-box">
+                <span class="metric-lbl" data-i18n="mAvg">Avg Block Time</span>
+                <span class="metric-val mono" id="bench-us">-- µs</span>
+              </div>
+              <div class="metric-box">
+                <span class="metric-lbl" data-i18n="mLoad">Est. RT CPU Load</span>
+                <span class="metric-val mono" id="bench-cpu">--%</span>
+              </div>
+              <div class="metric-box">
+                <span class="metric-lbl" data-i18n="mHeadroom">Real-Time Headroom</span>
+                <span class="metric-val mono" id="bench-headroom">--%</span>
+              </div>
+            </div>
+            <div class="bench-bar-wrap">
+              <div class="bench-bar-track">
+                <div id="bench-bar-fill" class="bench-bar-fill" style="width: 0%"></div>
+              </div>
+              <div class="bench-scale mono">
+                <span>0 µs</span><span>1,333 µs (50%)</span><span>2,667 µs (Deadline)</span>
+              </div>
+            </div>
+            <div class="bench-verdict" id="bench-verdict"></div>
+          </section>
+        </div>
+      </div>
+
+      <!-- Bottom-Right Prominent START Footer -->
+      <footer class="splash-footer">
+        <div class="footer-note" id="splash-status-line" data-i18n="statusLoading">
+          Loading acoustic assets &amp; preparing WASM AudioWorklet...
+        </div>
+        <button id="btn-start" class="btn-start" type="button" disabled>
+          <span id="btn-start-text" data-i18n="btnLoading">LOADING...</span>
+          <span class="btn-start-arrow">→</span>
+        </button>
+      </footer>
+    </div>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

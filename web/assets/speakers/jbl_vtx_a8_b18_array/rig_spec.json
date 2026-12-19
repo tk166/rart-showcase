@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "kind": "jbl_vtx_a8_b18_line_array",
+  "label": "JBL VTX A8×6 + B18×2 (线阵+超低)",
+  "source_gll": "VTX A8_B18 EASE GLL V1.1.gll",
+  "array_boxes": 6,
+  "splay_angles_deg": [
+    0.0,
+    0.5,
+    1.0,
+    2.0,
+    3.0,
+    4.0
+  ],
+  "array_directivity": "directivity.json",
+  "sub_standard_directivity": "sub_standard.json",
+  "sub_cardioid_directivity": "sub_cardioid.json",
+  "default_crossover_hz": 80.0,
+  "default_sub_trim_db": 2.0,
+  "default_hf_air_db": 1.5,
+  "measured_array_di_db": [
+    3.57,
+    9.13,
+    9.99,
+    12.7,
+    13.06,
+    16.36
+  ],
+  "measured_sub_std_di_db": [
+    1.55,
+    4.4,
+    4.4,
+    4.4,
+    4.4,
+    4.4
+  ],
+  "measured_sub_cardioid_di_db": [
+    4.61,
+    1.37,
+    1.37,
+    1.37,
+    1.37,
+    1.37
+  ]
+}

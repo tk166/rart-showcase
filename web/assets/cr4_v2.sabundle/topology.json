@@ -1,0 +1,9 @@
+{
+  "open_edges": 0,
+  "nonmanifold_edges": 6,
+  "degenerate_triangles": 0,
+  "surface_m2": 5851.285870555698,
+  "volume_m3": 8656.63013146192,
+  "normals_inward": true,
+  "mean_absorption": []
+}

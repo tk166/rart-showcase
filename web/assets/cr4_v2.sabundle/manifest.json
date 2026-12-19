@@ -1,0 +1,44 @@
+{
+  "version": {
+    "major": 1,
+    "minor": 1
+  },
+  "created_at": "1797492121",
+  "generator": "rart-baker 0.1.0 (自研管线)",
+  "files": {
+    "materials.json": {
+      "bytes": 2554,
+      "fnv1a64": "403a84c88b38a2cc"
+    },
+    "patches.bin": {
+      "bytes": 195836,
+      "fnv1a64": "dc449d782da93c33"
+    },
+    "poles.json": {
+      "bytes": 70603,
+      "fnv1a64": "c2d06480fe1d3abd"
+    },
+    "topology.json": {
+      "bytes": 195,
+      "fnv1a64": "79b814c78314a0c5"
+    }
+  },
+  "recipe": {
+    "volume_m3": null,
+    "surface_m2": null,
+    "num_patches": 8,
+    "num_triangles": 5136,
+    "num_paths": 64,
+    "points_per_square_meter": null,
+    "rays_per_hemisphere": null,
+    "band_centers_hz": [
+      125.0,
+      250.0,
+      500.0,
+      1000.0,
+      2000.0,
+      4000.0
+    ],
+    "geom_hash": "dc449d782da93c33"
+  }
+}

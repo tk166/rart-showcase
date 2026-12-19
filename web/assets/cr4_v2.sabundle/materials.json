@@ -1,0 +1,164 @@
+{
+  "band_centers_hz": [
+    125.0,
+    250.0,
+    500.0,
+    1000.0,
+    2000.0,
+    4000.0
+  ],
+  "materials": {
+    "mat_scene11_brickwall": {
+      "absorption": [
+        0.188,
+        0.097,
+        0.198,
+        0.079,
+        0.205,
+        0.155
+      ],
+      "scattering": [
+        0.052,
+        0.074,
+        0.105,
+        0.148,
+        0.209,
+        0.296
+      ],
+      "transmission_loss": []
+    },
+    "mat_scene11_concrete": {
+      "absorption": [
+        0.08,
+        0.069,
+        0.071,
+        0.067,
+        0.037,
+        0.05
+      ],
+      "scattering": [
+        0.05,
+        0.05,
+        0.05,
+        0.054,
+        0.076,
+        0.108
+      ],
+      "transmission_loss": []
+    },
+    "mat_scene11_linoleum": {
+      "absorption": [
+        0.109,
+        0.083,
+        0.072,
+        0.066,
+        0.109,
+        0.092
+      ],
+      "scattering": [
+        0.05,
+        0.05,
+        0.05,
+        0.06,
+        0.085,
+        0.121
+      ],
+      "transmission_loss": []
+    },
+    "mat_scene11_parquet": {
+      "absorption": [
+        0.057,
+        0.042,
+        0.034,
+        0.049,
+        0.074,
+        0.104
+      ],
+      "scattering": [
+        0.05,
+        0.05,
+        0.05,
+        0.06,
+        0.085,
+        0.121
+      ],
+      "transmission_loss": []
+    },
+    "mat_scene11_seating": {
+      "absorption": [
+        0.091,
+        0.239,
+        0.291,
+        0.301,
+        0.27,
+        0.354
+      ],
+      "scattering": [
+        0.213,
+        0.302,
+        0.427,
+        0.604,
+        0.854,
+        0.99
+      ],
+      "transmission_loss": []
+    },
+    "mat_scene11_whitePanels": {
+      "absorption": [
+        0.091,
+        0.068,
+        0.057,
+        0.089,
+        0.081,
+        0.083
+      ],
+      "scattering": [
+        0.05,
+        0.05,
+        0.05,
+        0.05,
+        0.054,
+        0.076
+      ],
+      "transmission_loss": []
+    },
+    "mat_scene11_windows": {
+      "absorption": [
+        0.14,
+        0.072,
+        0.053,
+        0.049,
+        0.083,
+        0.051
+      ],
+      "scattering": [
+        0.05,
+        0.05,
+        0.05,
+        0.05,
+        0.054,
+        0.076
+      ],
+      "transmission_loss": []
+    },
+    "mat_scene11_woodPanels": {
+      "absorption": [
+        0.071,
+        0.148,
+        0.158,
+        0.124,
+        0.108,
+        0.128
+      ],
+      "scattering": [
+        0.052,
+        0.074,
+        0.105,
+        0.148,
+        0.209,
+        0.296
+      ],
+      "transmission_loss": []
+    }
+  }
+}
