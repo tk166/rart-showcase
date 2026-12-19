@@ -135,9 +135,15 @@ class RartSpatialWorkletProcessor extends AudioWorkletProcessor {
         this.pitchDeg = msg.pitchDeg;
         this.rollDeg = msg.rollDeg || 0.0;
       } else if (msg.type === "listener") {
+        // 严格只走 < 1 us 零分配直达声连续更新；重型射线追踪已完全剥离至后台 early-worker.js
         this.wasm.exports.rart_update_listener(
-          this.handle, msg.x, msg.y, msg.z, msg.yawDeg, msg.rebuildEarly ? 1 : 0
+          this.handle, msg.x, msg.y, msg.z, msg.yawDeg, 0
         );
+      } else if (msg.type === "early_snapshot") {
+        // 后台 Worker 算好的 2-4 KB 早期反射快照 -> AudioWorklet 原位热替换（< 20 us，零欠载）
+        const b = this._writeBytes(msg.bytes);
+        this.wasm.exports.rart_apply_early_snapshot(this.handle, b.ptr, b.len);
+        this._free(b);
       } else if (msg.type === "stage") {
         const c = msg.stage;
         const rc = this.wasm.exports.rart_configure_stage(

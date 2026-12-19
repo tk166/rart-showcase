@@ -155,6 +155,14 @@ export class RartWasmHost {
     return Number.isFinite(z) ? z : null;
   }
 
+  computeEarlySnapshotBytes(x, y, z) {
+    const rc = this.exports.rart_compute_early_snapshot(this.handle, x, y, z);
+    if (rc !== 0) return null;
+    const p = this.exports.rart_result_ptr();
+    const n = this.exports.rart_result_len();
+    return new Uint8Array(this.exports.memory.buffer, p, n).slice();
+  }
+
   runBenchmark(nBlocks = 80) {
     // Warm up JIT / WASM linear memory caches
     this.exports.rart_run_benchmark(this.handle, 12);

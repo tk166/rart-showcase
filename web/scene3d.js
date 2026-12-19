@@ -171,7 +171,7 @@ export class Cr4Scene3D {
       const c = new THREE.Vector3(...wall.center_bevy);
       const n = new THREE.Vector3(...wall.normal_bevy).normalize();
       const right = new THREE.Vector3(...wall.right_bevy).normalize();
-      const up = new THREE.Vector3(0, 1, 0);
+      const up = n.clone().cross(right).normalize();
       const hw = wall.width_m * 0.5;
       const hh = wall.height_m * 0.5;
 
@@ -214,6 +214,7 @@ export class Cr4Scene3D {
 
     spawnMural(roomExport.left_wall, loadedTextures.wallLeft);
     spawnMural(roomExport.right_wall, loadedTextures.wallRight);
+    spawnMural(roomExport.stage_back_wall, loadedTextures.wallStageCenter);
 
     this._buildLighting();
     this._buildSeatMarkers(seats);

@@ -211,6 +211,11 @@ const state = {
   decodedTracks: [null, null],
   audioCtx: null,
   workletNode: null,
+  earlyWorker: null,
+  earlyWorkerReady: false,
+  earlyWorkerBusy: false,
+  queuedEarlyPos: null,
+  stageGen: 0,
   scene3d: null,
   placements: [],
   benchResult: null,
@@ -439,7 +444,7 @@ async function runPreloadAndBenchmark() {
   // Stage 5: CC0 Architectural PBR Textures & Left/Right Wall Murals
   setStageStatus("textures", "loading", "Downloading...");
   const pbrSlots = ["parquet", "wood_slats", "brick", "concrete", "velvet_seating", "acoustic_panels"];
-  const loadedTextures = { pbr: {}, wallLeft: null, wallRight: null };
+  const loadedTextures = { pbr: {}, wallLeft: null, wallRight: null, wallStageCenter: null };
   let texBytes = 0;
   await Promise.all([
     ...pbrSlots.map(async (slot) => {
@@ -457,13 +462,15 @@ async function runPreloadAndBenchmark() {
       loadedTextures.pbr[slot] = { albedo, normal, arm };
     }),
     (async () => {
-      const [wlB, wrB] = await Promise.all([
-        trackFetch("t_wl", "assets/textures/wall_left_signage.png", 350_000),
-        trackFetch("t_wr", "assets/textures/wall_right_signage.png", 350_000),
+      const [wlB, wrB, wsB] = await Promise.all([
+        trackFetch("t_wl", "assets/textures/wall_left_signage.png", 2_260_000),
+        trackFetch("t_wr", "assets/textures/wall_right_signage.png", 2_250_000),
+        trackFetch("t_ws", "assets/textures/wall_stage_center_wasm.png", 1_900_000),
       ]);
-      texBytes += wlB.byteLength + wrB.byteLength;
+      texBytes += wlB.byteLength + wrB.byteLength + wsB.byteLength;
       loadedTextures.wallLeft = await loadTextureFromBytes(wlB, "image/png", true, false);
       loadedTextures.wallRight = await loadTextureFromBytes(wrB, "image/png", true, false);
+      loadedTextures.wallStageCenter = await loadTextureFromBytes(wsB, "image/png", true, false);
     })(),
   ]);
   setStageStatus("textures", "done", fmtBytes(texBytes));
@@ -645,6 +652,7 @@ async function startExperience() {
     });
 
     state.started = true;
+    startEarlyWorker();
     renderDynamicHudChips();
     updateSpeakerReadouts();
 
@@ -834,12 +842,95 @@ async function selectTrack(idx) {
   }
 }
 
+function startEarlyWorker() {
+  if (state.earlyWorker || typeof Worker === "undefined") return;
+  try {
+    const worker = new Worker("early-worker.js");
+    state.earlyWorker = worker;
+    worker.onmessage = (ev) => {
+      const msg = ev.data;
+      if (msg.type === "ready") {
+        state.earlyWorkerReady = true;
+        if (state.queuedEarlyPos) {
+          const pos = state.queuedEarlyPos;
+          state.queuedEarlyPos = null;
+          dispatchEarlyCompute(pos);
+        }
+      } else if (msg.type === "early_snapshot") {
+        state.earlyWorkerBusy = false;
+        if (msg.gen === state.stageGen && state.workletNode) {
+          state.workletNode.port.postMessage(
+            { type: "early_snapshot", bytes: msg.bytes },
+            [msg.bytes.buffer]
+          );
+        }
+        if (state.queuedEarlyPos) {
+          const pos = state.queuedEarlyPos;
+          state.queuedEarlyPos = null;
+          dispatchEarlyCompute(pos);
+        }
+      } else if (msg.type === "early_error") {
+        state.earlyWorkerBusy = false;
+      } else if (msg.type === "error") {
+        console.warn("[RART EarlyWorker]", msg.message);
+        state.earlyWorkerBusy = false;
+      }
+    };
+    worker.postMessage({
+      type: "init",
+      wasmBytes: state.wasmBytes,
+      bundle: state.assets.bundleFiles,
+      hrtfBytes: state.assets.hrtfBytes,
+      speakers: state.assets.speakerPayloads,
+      stage: currentStagePayload(),
+      sampleRate: state.audioCtx ? state.audioCtx.sampleRate : 48000,
+    });
+  } catch (err) {
+    console.warn("[RART EarlyWorker unavailable, using fallback]", err);
+    state.earlyWorker = null;
+  }
+}
+
+function dispatchEarlyCompute(pos) {
+  const [x, y, z] = pos;
+  if (state.earlyWorker && state.earlyWorkerReady) {
+    if (state.earlyWorkerBusy) {
+      state.queuedEarlyPos = [x, y, z];
+      return;
+    }
+    state.earlyWorkerBusy = true;
+    state.earlyWorker.postMessage({
+      type: "compute_early",
+      x, y, z,
+      gen: state.stageGen,
+    });
+  } else if (state.earlyWorker) {
+    state.queuedEarlyPos = [x, y, z];
+  } else if (state.wasmHost && state.workletNode) {
+    // Fallback if Worker is blocked: compute off AudioWorklet on main thread (< 4 ms) and push compact snapshot
+    const bytes = state.wasmHost.computeEarlySnapshotBytes(x, y, z);
+    if (bytes) {
+      state.workletNode.port.postMessage(
+        { type: "early_snapshot", bytes },
+        [bytes.buffer]
+      );
+    }
+  }
+}
+
 function pushStageUpdate() {
   const stage = currentStagePayload();
+  state.stageGen += 1;
+  state.queuedEarlyPos = null;
+  if (state.earlyWorker) {
+    state.earlyWorker.postMessage({ type: "stage", stage });
+  }
+  if (state.wasmHost) {
+    state.lastStageReply = state.wasmHost.configureStage(stage);
+  }
   if (state.workletNode) {
     state.workletNode.port.postMessage({ type: "stage", stage });
-  } else if (state.wasmHost) {
-    state.lastStageReply = state.wasmHost.configureStage(stage);
+  } else if (state.lastStageReply) {
     state.placements = state.lastStageReply.placements;
     state.scene3d?.rebuildSpeakers(state.placements, SPEAKERS[state.speakerIdx].id, state.grilleStyle, state.subCardioid, state.eyeRart);
     updateSpeakerReadouts();
@@ -873,17 +964,20 @@ function commitListenerMove(forceRebuild) {
   const dy = y - state.lastCommittedListener[1];
   const dz = z - state.lastCommittedListener[2];
   const d = Math.hypot(dx, dy, dz);
-  const rebuildEarly = forceRebuild || (d > 0.22 && now - state.lastRebuildTime > 120);
-  if (rebuildEarly) {
-    state.lastCommittedListener = [x, y, z];
-    state.lastRebuildTime = now;
-  }
+  const needEarly = forceRebuild || (d > 0.25 && now - state.lastRebuildTime > 150);
+
+  // AudioWorklet 永远只做 < 1 us 的零分配直达声平滑追踪，彻底杜绝移动噗噗声
   state.workletNode?.port.postMessage({
     type: "listener",
     x, y, z,
     yawDeg: (state.yawRad * 180) / Math.PI,
-    rebuildEarly,
   });
+
+  if (needEarly) {
+    state.lastCommittedListener = [x, y, z];
+    state.lastRebuildTime = now;
+    dispatchEarlyCompute([x, y, z]);
+  }
 }
 
 // ─── Main Animation & Controls Loop ─────────────────────────────────────────

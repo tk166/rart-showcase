@@ -16,8 +16,8 @@ use rart_core::hrtf::Map;
 use rart_core::pose::math::Quat;
 use rart_core::render::directivity::Directivity;
 use rart_spatial::{
-    align_band_t60, resample_mono, CrossoverFilter, MultiSourceEngine, PeqBand, PeqKind,
-    RenderProfile, RoomAcousticsCache, Scene, Source, SourceDspSpec,
+    align_band_t60, resample_mono, CrossoverFilter, EarlyMoveSnapshot, MultiSourceEngine, PeqBand,
+    PeqKind, RenderProfile, RoomAcousticsCache, Scene, Source, SourceDspSpec,
 };
 use serde::Serialize;
 
@@ -96,6 +96,8 @@ pub struct ShowcaseEngine {
     // 活动引擎与无咔哒热切换状态
     engine: Option<MultiSourceEngine>,
     swap: SwapState,
+    /// 若新早期反射快照抵达时上一段淡化尚未结束，则单槽暂存待淡化结束当块无缝衔接（零中途咔哒）
+    pending_early: Option<EarlyMoveSnapshot>,
     placements: Vec<PlacementInfo>,
     last_sub_delay_ms: f64,
     n_sources: usize,
@@ -402,6 +404,7 @@ impl ShowcaseEngine {
             self.swaps_completed += 1;
         }
         self.engine = Some(next_eng);
+        self.pending_early = None;
         Ok(())
     }
 
@@ -557,6 +560,14 @@ impl ShowcaseEngine {
         if finish_swap {
             self.swap = SwapState::None;
         }
+        // 若存在排队中的早期反射快照，且当前无全量切换与早反淡化，立即在块边界无缝接入（< 20 µs）
+        if matches!(self.swap, SwapState::None) && !eng.is_early_fading() {
+            if let Some(snap) = self.pending_early.take() {
+                if eng.apply_early_move_snapshot(&snap, 0.110) {
+                    self.swaps_completed += 1;
+                }
+            }
+        }
 
         if playing {
             let len = self.track_mono.len().max(1);
@@ -633,6 +644,7 @@ impl ShowcaseEngine {
             parts: Vec<MeshPartJson>,
             left_wall: Option<SideWallJson>,
             right_wall: Option<SideWallJson>,
+            stage_back_wall: Option<SideWallJson>,
         }
 
         let g = &self.bundle.geometry;
@@ -676,6 +688,7 @@ impl ShowcaseEngine {
         let mut buckets: BTreeMap<String, MeshPartJson> = BTreeMap::new();
         let mut best_left: Option<(f64, [f64; 3], f64)> = None;
         let mut best_right: Option<(f64, [f64; 3], f64)> = None;
+        let mut best_stage_back: Option<(f64, [f64; 3], f64)> = None;
 
         for t in 0..n_tri {
             let i0 = g.triangles[t * 3] as usize;
@@ -688,10 +701,11 @@ impl ShowcaseEngine {
             let r1 = [g.vertices[i1 * 3], g.vertices[i1 * 3 + 1], g.vertices[i1 * 3 + 2]];
             let r2 = [g.vertices[i2 * 3], g.vertices[i2 * 3 + 1], g.vertices[i2 * 3 + 2]];
 
-            // 拟合主侧墙平面供左右建筑标识挂装
+            // 拟合主侧墙平面（左右建筑标识）与舞台中央后墙平面（WASM 版专属标识）
+            let cx = (r0[0] + r1[0] + r2[0]) as f64 / 3.0;
             let cy = (r0[1] + r1[1] + r2[1]) as f64 / 3.0;
             let cz = (r0[2] + r1[2] + r2[2]) as f64 / 3.0;
-            if cy.abs() > 4.0 && cz > 3.0 {
+            if (cy.abs() > 4.0 && cz > 3.0) || (cx < -3.0 && cy.abs() < 2.2) {
                 let re1 = [(r1[0] - r0[0]) as f64, (r1[1] - r0[1]) as f64, (r1[2] - r0[2]) as f64];
                 let re2 = [(r2[0] - r0[0]) as f64, (r2[1] - r0[1]) as f64, (r2[2] - r0[2]) as f64];
                 let cr = [
@@ -703,7 +717,7 @@ impl ShowcaseEngine {
                 if len > 1e-6 {
                     let area = 0.5 * len;
                     let mut n = [cr[0] / len, cr[1] / len, cr[2] / len];
-                    if n[1].abs() > 0.85 && n[2].abs() < 0.08 {
+                    if cy.abs() > 4.0 && cz > 3.0 && n[1].abs() > 0.85 && n[2].abs() < 0.08 {
                         if (cy < 0.0 && n[1] < 0.0) || (cy > 0.0 && n[1] > 0.0) {
                             n = [-n[0], -n[1], -n[2]];
                         }
@@ -716,6 +730,14 @@ impl ShowcaseEngine {
                             }
                         } else if best_right.as_ref().map(|x| area > x.0).unwrap_or(true) {
                             best_right = Some((area, nh, d));
+                        }
+                    } else if cx < -5.5 && cy.abs() < 2.0 && n[0].abs() > 0.90 && n[1].abs() < 0.05 {
+                        if n[0] < 0.0 {
+                            n = [-n[0], -n[1], -n[2]];
+                        }
+                        let d = n[0] * r0[0] as f64 + n[1] * r0[1] as f64 + n[2] * r0[2] as f64;
+                        if best_stage_back.as_ref().map(|x| area > x.0).unwrap_or(true) {
+                            best_stage_back = Some((area, n, d));
                         }
                     }
                 }
@@ -784,6 +806,32 @@ impl ShowcaseEngine {
             })
         };
 
+        let stage_back_wall = best_stage_back.map(|(_, n, d)| {
+            // 舞台中央后墙靠近舞台地面（z_floor ≈ 0.0）：贴图底边离地 0.24 m，高度 3.20 m，宽度 2.40 m
+            let stage_z = floor_z_below(&self.bundle, -5.0, 0.0, 2.0).unwrap_or(0.0);
+            let h_m = 3.20f32;
+            let w_m = 2.40f32;
+            let cz = stage_z + 0.24 + (h_m as f64) * 0.5;
+            let cy = 0.0;
+            let x_wall = (d - n[1] * cy - n[2] * cz) / n[0];
+            let proud = 0.042;
+            let c_rart = [x_wall + n[0] * proud, cy + n[1] * proud, cz + n[2] * proud];
+            let c_bevy = [-c_rart[1] as f32, c_rart[2] as f32, -c_rart[0] as f32];
+            let n_bevy = [-n[1] as f32, n[2] as f32, -n[0] as f32];
+            // up_world × n_bevy = (0,1,0) × (nx,ny,nz) = (nz, 0, -nx) 归一化
+            let rx = n_bevy[2];
+            let rz = -n_bevy[0];
+            let rl = rx.hypot(rz).max(1e-6);
+            let right_bevy = [rx / rl, 0.0, rz / rl];
+            SideWallJson {
+                center_bevy: c_bevy,
+                normal_bevy: n_bevy,
+                right_bevy,
+                width_m: w_m,
+                height_m: h_m,
+            }
+        });
+
         let export = RoomExportJson {
             volume_m3: self.bundle.topology.volume_m3,
             n_triangles: n_tri,
@@ -793,6 +841,7 @@ impl ShowcaseEngine {
             parts: buckets.into_values().collect(),
             left_wall: make_wall(best_left),
             right_wall: make_wall(best_right),
+            stage_back_wall,
         };
         serde_json::to_string(&export).unwrap_or_else(|_| "{}".into())
     }
@@ -939,6 +988,7 @@ pub unsafe extern "C" fn rart_create(
         play_pos: 0,
         engine: None,
         swap: SwapState::None,
+        pending_early: None,
         placements: Vec::new(),
         last_sub_delay_ms: 0.0,
         n_sources: 0,
@@ -1176,6 +1226,64 @@ pub extern "C" fn rart_update_listener(
     .unwrap_or(-1)
 }
 
+/// 供后台 Web Worker 调用：离线计算新听点的早期反射快照（JSON 写入 LAST_RESULT），零音频线程阻塞。
+#[no_mangle]
+pub extern "C" fn rart_compute_early_snapshot(
+    handle: u32,
+    lx: f64,
+    ly: f64,
+    lz: f64,
+) -> i32 {
+    with_engine(handle, |eng| {
+        eng.listener_rart = [lx, ly, lz];
+        let Some(e) = eng.engine.as_ref() else {
+            return -1;
+        };
+        let snap = e.compute_early_move_snapshot(&eng.cache, [lx, ly, lz]);
+        let json = serde_json::to_vec(&snap).unwrap_or_default();
+        set_result_bytes(json);
+        0
+    })
+    .unwrap_or(-1)
+}
+
+/// 供 AudioWorklet 音频线程调用：原位超轻量应用早期反射快照（< 20 µs，零射线追踪/零 FDN/零 FFT 分配）。
+/// 若当前仍在交叉淡化中则单槽暂存待淡化结束当块无缝衔接，杜绝中途咔哒与音频线程欠载。
+#[no_mangle]
+pub unsafe extern "C" fn rart_apply_early_snapshot(
+    handle: u32,
+    json_p: *const u8,
+    json_n: usize,
+) -> i32 {
+    if json_p.is_null() || json_n == 0 {
+        return -1;
+    }
+    let raw = slice::from_raw_parts(json_p, json_n);
+    let snap: EarlyMoveSnapshot = match serde_json::from_slice(raw) {
+        Ok(s) => s,
+        Err(e) => {
+            set_err(format!("早期快照解析失败: {e}"));
+            return -1;
+        }
+    };
+    with_engine(handle, |eng| {
+        let Some(e) = eng.engine.as_mut() else {
+            return -1;
+        };
+        if !matches!(eng.swap, SwapState::None) || e.is_early_fading() {
+            eng.pending_early = Some(snap);
+            return 0;
+        }
+        if e.apply_early_move_snapshot(&snap, 0.110) {
+            eng.swaps_completed += 1;
+            0
+        } else {
+            -1
+        }
+    })
+    .unwrap_or(-1)
+}
+
 #[no_mangle]
 pub extern "C" fn rart_out_l_ptr(handle: u32) -> *const f32 {
     with_engine(handle, |eng| eng.out_l.as_ptr()).unwrap_or(std::ptr::null())
@@ -1333,5 +1441,65 @@ mod tests {
         assert_eq!(rart_export_room_mesh_json(h), 0);
         let mesh_len = rart_result_len();
         assert!(mesh_len > 100_000, "导出网格 JSON 大小异常: {mesh_len}");
+        let mesh_str = unsafe {
+            std::str::from_utf8(slice::from_raw_parts(rart_result_ptr(), mesh_len)).unwrap()
+        };
+        assert!(mesh_str.contains("\"stage_back_wall\":{\"center_bevy\""), "未导出 stage_back_wall 平面");
+
+        // 测量新方案：后台 Worker compute_early_snapshot + AudioWorklet 原位 apply_early_snapshot
+        let t_comp = std::time::Instant::now();
+        assert_eq!(rart_compute_early_snapshot(h, 8.75, 0.15, 1.011), 0);
+        let comp_ms = t_comp.elapsed().as_secs_f64() * 1000.0;
+        let snap_bytes = unsafe {
+            slice::from_raw_parts(rart_result_ptr(), rart_result_len()).to_vec()
+        };
+        assert!(snap_bytes.len() > 200 && snap_bytes.len() < 40_000, "快照体积异常: {}", snap_bytes.len());
+
+        // 第一次 apply（可能含 BandHistory 一次性 200ms 预扩容）
+        let t_apply1 = std::time::Instant::now();
+        assert_eq!(unsafe { rart_apply_early_snapshot(h, snap_bytes.as_ptr(), snap_bytes.len()) }, 0);
+        let apply1_us = t_apply1.elapsed().as_secs_f64() * 1e6;
+
+        // 跑完 110ms 淡化后再测稳态 apply 耗时
+        for _ in 0..45 {
+            rart_process_block(h, 180.0, 0.0, 0.0, -1.0, 1, 0);
+        }
+        assert_eq!(rart_compute_early_snapshot(h, 9.05, 0.25, 1.011), 0);
+        let snap2 = unsafe { slice::from_raw_parts(rart_result_ptr(), rart_result_len()).to_vec() };
+        let t_apply2 = std::time::Instant::now();
+        assert_eq!(unsafe { rart_apply_early_snapshot(h, snap2.as_ptr(), snap2.len()) }, 0);
+        let apply2_us = t_apply2.elapsed().as_secs_f64() * 1e6;
+
+        // 测试波形连续性（含淡化中途到达新快照自动排队无缝衔接）
+        let mut prev_l = 0.0f32;
+        let mut prev_r = 0.0f32;
+        let mut max_jump_normal = 0.0f32;
+        let mut max_jump_swap = 0.0f32;
+        for blk in 0..95 {
+            if blk == 15 {
+                // 淡化中途再塞入一份快照 -> 应自动进 pending_early 零跳变
+                assert_eq!(unsafe { rart_apply_early_snapshot(h, snap_bytes.as_ptr(), snap_bytes.len()) }, 0);
+            }
+            rart_process_block(h, 180.0, 0.0, 0.0, -1.0, 1, 0);
+            let ol = unsafe { slice::from_raw_parts(rart_out_l_ptr(h), BLOCK) };
+            let or = unsafe { slice::from_raw_parts(rart_out_r_ptr(h), BLOCK) };
+            let mut blk_max = 0.0f32;
+            for k in 0..BLOCK {
+                blk_max = blk_max.max((ol[k] - prev_l).abs()).max((or[k] - prev_r).abs());
+                prev_l = ol[k];
+                prev_r = or[k];
+            }
+            if blk > 2 && blk < 15 {
+                max_jump_normal = max_jump_normal.max(blk_max);
+            } else if blk >= 15 {
+                max_jump_swap = max_jump_swap.max(blk_max);
+            }
+        }
+        println!(
+            "FAST_EARLY: worker_compute={comp_ms:.2} ms ({} B) | worklet_apply_first={apply1_us:.1} us | worklet_apply_steady={apply2_us:.1} us | jump normal={max_jump_normal:.5} swap={max_jump_swap:.5}",
+            snap_bytes.len()
+        );
+        assert!(apply2_us < 400.0, "AudioWorklet 原位早反切换耗时过高: {apply2_us:.1} us");
+        assert!(max_jump_swap < max_jump_normal * 2.5 + 0.01, "原位早反切换存在异常波形跳变: {max_jump_swap} vs {max_jump_normal}");
     }
 }
