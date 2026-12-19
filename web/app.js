@@ -176,6 +176,8 @@ const I18N = {
 // ─── Global Application State ───────────────────────────────────────────────
 const state = {
   lang: "en",
+  loadPhase: "loading", // "loading" | "bench" | "ready" | "error"
+  errorText: "",
   started: false,
   hudVisible: true,
   playing: true,
@@ -244,9 +246,26 @@ function setLanguage(lang) {
 function updateStartButtonLabel() {
   const btn = $("btn-start");
   const dict = I18N[state.lang];
-  if (!btn.disabled) {
+  if (state.loadPhase === "ready") {
+    btn.disabled = false;
+    btn.classList.add("ready");
     $("btn-start-text").textContent = dict.btnStart;
     $("splash-status-line").textContent = dict.statusReady;
+  } else if (state.loadPhase === "bench") {
+    btn.disabled = true;
+    btn.classList.remove("ready");
+    $("btn-start-text").textContent = dict.btnLoading;
+    $("splash-status-line").textContent = dict.statusBench;
+  } else if (state.loadPhase === "error") {
+    btn.disabled = true;
+    btn.classList.remove("ready");
+    $("btn-start-text").textContent = "ERROR";
+    $("splash-status-line").textContent = state.errorText;
+  } else {
+    btn.disabled = true;
+    btn.classList.remove("ready");
+    $("btn-start-text").textContent = dict.btnLoading;
+    $("splash-status-line").textContent = dict.statusLoading;
   }
 }
 
@@ -343,10 +362,13 @@ async function runPreloadAndBenchmark() {
   const trackFetch = async (key, url, estBytes) => {
     fileProgress.set(key, { rec: 0, tot: estBytes });
     updateGlobalBar();
-    return fetchWithProgress(url, (rec, tot) => {
-      fileProgress.set(key, { rec, tot: Math.max(tot, estBytes) });
+    const bytes = await fetchWithProgress(url, (rec, tot) => {
+      fileProgress.set(key, { rec, tot: Math.max(tot, rec) });
       updateGlobalBar();
     });
+    fileProgress.set(key, { rec: bytes.byteLength, tot: bytes.byteLength });
+    updateGlobalBar();
+    return bytes;
   };
 
   const decUtf8 = new TextDecoder();
@@ -457,7 +479,8 @@ async function runPreloadAndBenchmark() {
   $("overall-pct").textContent = "100%";
 
   // ── Instantiate Main-Thread WASM Host -> Build 3D Room + Run Single-Core Benchmark ──
-  $("splash-status-line").textContent = I18N[state.lang].statusBench;
+  state.loadPhase = "bench";
+  updateStartButtonLabel();
   $("bench-badge").textContent = I18N[state.lang].benchRunning;
 
   // Yield 1 paint frame so 100% progress bar paints before synchronous WASM benchmark
@@ -497,9 +520,7 @@ async function runPreloadAndBenchmark() {
   updateBenchText();
 
   // Enable prominent bottom-right START button
-  const btnStart = $("btn-start");
-  btnStart.disabled = false;
-  btnStart.classList.add("ready");
+  state.loadPhase = "ready";
   updateStartButtonLabel();
 }
 
@@ -635,9 +656,10 @@ async function startExperience() {
     requestAnimationFrame(mainLoop);
   } catch (err) {
     console.error(err);
-    $("splash-status-line").textContent = `AudioWorklet Error: ${err.message}`;
     btn.disabled = false;
-    updateStartButtonLabel();
+    btn.classList.add("ready");
+    $("btn-start-text").textContent = I18N[state.lang].btnStart;
+    $("splash-status-line").textContent = `AudioWorklet Error: ${err && err.message ? err.message : err}`;
   }
 }
 
@@ -1089,5 +1111,7 @@ bindEvents();
 setLanguage("en");
 runPreloadAndBenchmark().catch((err) => {
   console.error(err);
-  $("splash-status-line").textContent = `Load error: ${err.message}`;
+  state.loadPhase = "error";
+  state.errorText = `Load error: ${err && err.message ? err.message : err}`;
+  updateStartButtonLabel();
 });

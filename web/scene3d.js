@@ -252,7 +252,7 @@ export class Cr4Scene3D {
 
   _buildSeatMarkers(seats) {
     for (const s of seats) {
-      const p = rartToThree(s.pos_rart);
+      const p = rartToThree(s.pos || s.pos_rart);
       const ring = new THREE.Mesh(
         new THREE.RingGeometry(0.32, 0.44, 32),
         new THREE.MeshBasicMaterial({ color: 0x22d3ee, side: THREE.DoubleSide, transparent: true, opacity: 0.78 })
