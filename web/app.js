@@ -71,11 +71,11 @@ const TRACKS = [
 const I18N = {
   en: {
     splashTitle: "BRAS CR4 Concert Hall Showcase",
-    splashSub: "Real-time binaural room auralization (MoD-ART + Ray Tracing + SADIE II HRTF + 1(2) Sub-LF & 1(3) FOA) running natively in WebAssembly.",
+    splashSub: "Real-time binaural room auralization (MoD-ART + Ray Tracing + SADIE II HRTF · Simplified Version) running natively in WebAssembly.",
     ffWarnTitle: "Firefox AudioWorklet Compatibility Notice",
     ffWarnBody: "Mozilla Firefox is detected. Firefox's WebAudio AudioWorklet thread scheduling has known jitter and compatibility issues with real-time 128-sample WASM DSP. For glitch-free binaural audio, please use Chrome, Edge, or Safari.",
     loadCardTitle: "1. Asset Loading Progress",
-    stWasm: "WASM Release DSP Core (1(2) Sub-LF + 1(3) FOA)",
+    stWasm: "WASM Release DSP Core (Simplified Version)",
     stBundle: "BRAS CR4 Acoustic Bundle (5,136 facets, MoD-ART)",
     stHrtf: "SADIE II Binaural HRTF Dataset",
     stSpeakers: "Measured JBL Directivity (VTX A8+B18 · 4367 · L100)",
@@ -122,11 +122,11 @@ const I18N = {
   },
   zh: {
     splashTitle: "BRAS CR4 音乐厅实时声学漫游（WASM）",
-    splashSub: "基于 WebAssembly 原生运行的实时双耳房间声学引擎（MoD-ART + 几何声线追踪 + SADIE II HRTF + 1(2) 超低快路径与 1(3) FOA 早反合流）。",
+    splashSub: "基于 WebAssembly 原生运行的实时双耳房间声学引擎（MoD-ART + 几何声线追踪 + SADIE II HRTF · Simplified Version）。",
     ffWarnTitle: "Firefox 浏览器 AudioWorklet 兼容性提示",
     ffWarnBody: "检测到当前为 Firefox 浏览器：Firefox 的 WebAudio AudioWorklet 线程调度在 128 样本实时 WASM DSP 下存在已知抖动与兼容性问题，可能出现偶发爆音。强烈建议使用 Chrome、Edge 或 Safari 获得丝滑体验。",
     loadCardTitle: "1. 资源加载详细进度",
-    stWasm: "WASM Release 声学引擎核（1(2) 超低 + 1(3) FOA）",
+    stWasm: "WASM Release 声学引擎核（Simplified Version）",
     stBundle: "BRAS CR4 声学烘焙产物（5,136 面片 / MoD-ART）",
     stHrtf: "SADIE II 双耳 HRTF 数据集",
     stSpeakers: "实测 JBL 音箱指向性（VTX 线阵 · 4367 · L100）",
