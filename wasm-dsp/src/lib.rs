@@ -233,6 +233,193 @@ fn dist3(a: [f64; 3], b: [f64; 3]) -> f64 {
     (dx * dx + dy * dy + dz * dz).sqrt()
 }
 
+/// 计算水平平面 `z = z_plane` 与三角形 `(v0, v1, v2)` 的交线段（用于斜墙与立柱精确胶囊体碰撞）。
+fn tri_horizontal_slice(
+    v0: [f64; 3],
+    v1: [f64; 3],
+    v2: [f64; 3],
+    z_plane: f64,
+) -> Option<([f64; 2], [f64; 2])> {
+    let verts = [v0, v1, v2];
+    let mut pts = [[0.0f64; 2]; 3];
+    let mut cnt = 0usize;
+    for e in 0..3 {
+        let a = verts[e];
+        let b = verts[(e + 1) % 3];
+        let da = a[2] - z_plane;
+        let db = b[2] - z_plane;
+        if (da <= 0.0 && db >= 0.0) || (da >= 0.0 && db <= 0.0) {
+            let denom = b[2] - a[2];
+            if denom.abs() > 1e-9 {
+                let t = (z_plane - a[2]) / denom;
+                if t >= -1e-6 && t <= 1.0 + 1e-6 {
+                    let tc = t.clamp(0.0, 1.0);
+                    let px = a[0] + tc * (b[0] - a[0]);
+                    let py = a[1] + tc * (b[1] - a[1]);
+                    if cnt == 0 || (px - pts[cnt - 1][0]).hypot(py - pts[cnt - 1][1]) > 1e-6 {
+                        if cnt < 3 {
+                            pts[cnt] = [px, py];
+                            cnt += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if cnt >= 2 {
+        Some((pts[0], pts[1]))
+    } else {
+        None
+    }
+}
+
+fn point_to_seg_2d(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> (f64, [f64; 2]) {
+    let abx = b[0] - a[0];
+    let aby = b[1] - a[1];
+    let len2 = abx * abx + aby * aby;
+    let t = if len2 > 1e-12 {
+        (((p[0] - a[0]) * abx + (p[1] - a[1]) * aby) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let cx = a[0] + t * abx;
+    let cy = a[1] + t * aby;
+    let dx = p[0] - cx;
+    let dy = p[1] - cy;
+    let d = dx.hypot(dy);
+    if d > 1e-9 {
+        (d, [dx / d, dy / d])
+    } else {
+        (0.0, [0.0, 0.0])
+    }
+}
+
+/// 基于真实 3D 声学网格的胶囊体碰撞与贴墙滑动 + 楼梯/二层看台爬升（无任何写死矩形空气墙）。
+fn try_move_on_mesh(
+    bundle: &Bundle,
+    cur_x: f64,
+    cur_y: f64,
+    cur_foot_z: f64,
+    target_x: f64,
+    target_y: f64,
+) -> [f64; 3] {
+    let g = &bundle.geometry;
+    let n_tri = g.num_triangles();
+    let nv = g.vertices.len() / 3;
+    let radius = 0.28f64;
+
+    // 检测候选点 (tx, ty) 是否与墙面/栏杆/立柱碰撞，若碰撞返回最近墙面法向；
+    // 若未碰撞且脚下有合法可行走地面/台阶，返回新脚底高度 fz。
+    let eval_candidate = |tx: f64, ty: f64| -> Result<f64, Option<[f64; 2]>> {
+        let z_probes = [cur_foot_z + 0.62, cur_foot_z + 1.15, cur_foot_z + 1.55];
+        let mut worst_n: Option<[f64; 2]> = None;
+        let mut worst_d = radius;
+        let min_qx = cur_x.min(tx) - radius - 0.05;
+        let max_qx = cur_x.max(tx) + radius + 0.05;
+        let min_qy = cur_y.min(ty) - radius - 0.05;
+        let max_qy = cur_y.max(ty) + radius + 0.05;
+
+        for t in 0..n_tri {
+            let i0 = g.triangles[t * 3] as usize;
+            let i1 = g.triangles[t * 3 + 1] as usize;
+            let i2 = g.triangles[t * 3 + 2] as usize;
+            if i0 >= nv || i1 >= nv || i2 >= nv {
+                continue;
+            }
+            let v0 = [g.vertices[i0 * 3] as f64, g.vertices[i0 * 3 + 1] as f64, g.vertices[i0 * 3 + 2] as f64];
+            let v1 = [g.vertices[i1 * 3] as f64, g.vertices[i1 * 3 + 1] as f64, g.vertices[i1 * 3 + 2] as f64];
+            let v2 = [g.vertices[i2 * 3] as f64, g.vertices[i2 * 3 + 1] as f64, g.vertices[i2 * 3 + 2] as f64];
+            let tmin_z = v0[2].min(v1[2]).min(v2[2]);
+            let tmax_z = v0[2].max(v1[2]).max(v2[2]);
+            if tmax_z < z_probes[0] || tmin_z > z_probes[2] {
+                continue;
+            }
+            let tmin_x = v0[0].min(v1[0]).min(v2[0]);
+            let tmax_x = v0[0].max(v1[0]).max(v2[0]);
+            if tmax_x < min_qx || tmin_x > max_qx {
+                continue;
+            }
+            let tmin_y = v0[1].min(v1[1]).min(v2[1]);
+            let tmax_y = v0[1].max(v1[1]).max(v2[1]);
+            if tmax_y < min_qy || tmin_y > max_qy {
+                continue;
+            }
+            // 仅对陡峭墙面/栏杆/立柱做水平胶囊碰撞（|nz| < 0.45）
+            let e1 = [v1[0] - v0[0], v1[1] - v0[1], v1[2] - v0[2]];
+            let e2 = [v2[0] - v0[0], v2[1] - v0[1], v2[2] - v0[2]];
+            let nx = e1[1] * e2[2] - e1[2] * e2[1];
+            let ny = e1[2] * e2[0] - e1[0] * e2[2];
+            let nz = e1[0] * e2[1] - e1[1] * e2[0];
+            let n_len = (nx * nx + ny * ny + nz * nz).sqrt();
+            if n_len < 1e-9 || (nz / n_len).abs() >= 0.45 {
+                continue;
+            }
+
+            for &zp in &z_probes {
+                if zp < tmin_z || zp > tmax_z {
+                    continue;
+                }
+                if let Some((a, b)) = tri_horizontal_slice(v0, v1, v2, zp) {
+                    let (d_new, n_new) = point_to_seg_2d([tx, ty], a, b);
+                    if d_new < worst_d {
+                        let (d_cur, _) = point_to_seg_2d([cur_x, cur_y], a, b);
+                        // 仅拦截正在逼近墙面或穿透墙面的移动（允许远离墙面脱困）
+                        if d_new <= d_cur + 1e-4 {
+                            worst_d = d_new;
+                            worst_n = Some(n_new);
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Some(wn) = worst_n {
+            return Err(Some(wn));
+        }
+
+        // 查找目标脚下最高可行走平面（允许最多向上迈 0.68 m 台阶，防止瞬移上头顶楼板；
+        // 且要求落差 >= -1.45 m，防止跨过悬崖/掉出墙外虚空）
+        let Some(fz) = floor_z_below(bundle, tx, ty, cur_foot_z + 0.68) else {
+            return Err(None);
+        };
+        if fz < cur_foot_z - 1.45 {
+            return Err(None);
+        }
+        Ok(fz)
+    };
+
+    match eval_candidate(target_x, target_y) {
+        Ok(fz) => return [target_x, target_y, fz],
+        Err(wall_n) => {
+            let dx = target_x - cur_x;
+            let dy = target_y - cur_y;
+            // 1. 优先沿命中墙面的切向平滑滑动（完美贴合 CR4 梯形斜侧墙与楼梯护墙）
+            if let Some([wnx, wny]) = wall_n {
+                let dot = dx * wnx + dy * wny;
+                if dot < 0.0 {
+                    let sx = dx - dot * wnx;
+                    let sy = dy - dot * wny;
+                    if let Ok(fz) = eval_candidate(cur_x + sx, cur_y + sy) {
+                        return [cur_x + sx, cur_y + sy, fz];
+                    }
+                }
+            }
+            // 2. 退化轴向滑动（处理两墙夹角）
+            if dx.abs() > 1e-6 {
+                if let Ok(fz) = eval_candidate(target_x, cur_y) {
+                    return [target_x, cur_y, fz];
+                }
+            }
+            if dy.abs() > 1e-6 {
+                if let Ok(fz) = eval_candidate(cur_x, target_y) {
+                    return [cur_x, target_y, fz];
+                }
+            }
+        }
+    }
+    [cur_x, cur_y, cur_foot_z]
+}
+
 impl ShowcaseEngine {
     fn rebuild_engine(&mut self, yaw_deg: f64, crossfade_s: f64) -> Result<(), String> {
         let spk = self
@@ -583,8 +770,8 @@ impl ShowcaseEngine {
             self.cur_gain = approach(self.cur_gain, target_gain, ramp * target_gain.max(1.0));
             self.cur_play = approach(self.cur_play, target_play, ramp);
             let g = self.cur_gain * self.cur_play;
-            let mut sl = (self.out_l[k] * g).clamp(-0.999, 0.999);
-            let mut sr = (self.out_r[k] * g).clamp(-0.999, 0.999);
+            let mut sl = soft_limit(self.out_l[k] * g);
+            let mut sr = soft_limit(self.out_r[k] * g);
 
             if self.ping_rem > 0 {
                 let done = self.ping_total.saturating_sub(self.ping_rem);
@@ -731,13 +918,16 @@ impl ShowcaseEngine {
                         } else if best_right.as_ref().map(|x| area > x.0).unwrap_or(true) {
                             best_right = Some((area, nh, d));
                         }
-                    } else if cx < -5.5 && cy.abs() < 2.0 && n[0].abs() > 0.90 && n[1].abs() < 0.05 {
+                    } else if cx < -5.5 && cy.abs() < 1.5 && n[0].abs() > 0.90 && n[1].abs() < 0.05 {
                         if n[0] < 0.0 {
                             n = [-n[0], -n[1], -n[2]];
                         }
+                        // 舞台后墙存在前悬奶油色声学面板（x ≈ -6.325，比后方结构墙 -6.494 靠前 17 cm），
+                        // 必须取最靠前（max x_at_z2）且面积足够大的中央面板，避免贴图埋入夹层内！
                         let d = n[0] * r0[0] as f64 + n[1] * r0[1] as f64 + n[2] * r0[2] as f64;
-                        if best_stage_back.as_ref().map(|x| area > x.0).unwrap_or(true) {
-                            best_stage_back = Some((area, n, d));
+                        let x_at_z2 = (d - n[2] * 2.0) / n[0];
+                        if area > 1.0 && best_stage_back.as_ref().map(|x| x_at_z2 > x.0).unwrap_or(true) {
+                            best_stage_back = Some((x_at_z2, n, d));
                         }
                     }
                 }
@@ -807,14 +997,15 @@ impl ShowcaseEngine {
         };
 
         let stage_back_wall = best_stage_back.map(|(_, n, d)| {
-            // 舞台中央后墙靠近舞台地面（z_floor ≈ 0.0）：贴图底边离地 0.24 m，高度 3.20 m，宽度 2.40 m
+            // 舞台中央奶油色前悬声学面板（y ∈ [-1.33, +1.33], z ∈ [0.30, 9.45]）：
+            // 底边贴近舞台地面（z_bot = 0.52 m），宽度 2.28 m（两柱间居中留白），高 3.04 m
             let stage_z = floor_z_below(&self.bundle, -5.0, 0.0, 2.0).unwrap_or(0.0);
-            let h_m = 3.20f32;
-            let w_m = 2.40f32;
-            let cz = stage_z + 0.24 + (h_m as f64) * 0.5;
+            let h_m = 3.04f32;
+            let w_m = 2.28f32;
+            let cz = stage_z + 0.52 + (h_m as f64) * 0.5;
             let cy = 0.0;
             let x_wall = (d - n[1] * cy - n[2] * cz) / n[0];
-            let proud = 0.042;
+            let proud = 0.038;
             let c_rart = [x_wall + n[0] * proud, cy + n[1] * proud, cz + n[2] * proud];
             let c_bevy = [-c_rart[1] as f32, c_rart[2] as f32, -c_rart[0] as f32];
             let n_bevy = [-n[1] as f32, n[2] as f32, -n[0] as f32];
@@ -844,6 +1035,19 @@ impl ShowcaseEngine {
             stage_back_wall,
         };
         serde_json::to_string(&export).unwrap_or_else(|_| "{}".into())
+    }
+}
+
+#[inline]
+fn soft_limit(x: f32) -> f32 {
+    // -1 dBFS (0.89) 以内严格透明线性；超过后平滑 tanh 软限幅，支持最高 +20 dB Gain 不爆音削波
+    const KNEE: f32 = 0.89;
+    const HEAD: f32 = 0.109;
+    let ax = x.abs();
+    if ax <= KNEE {
+        x
+    } else {
+        x.signum() * (KNEE + HEAD * ((ax - KNEE) / HEAD).tanh())
     }
 }
 
@@ -1383,6 +1587,25 @@ pub extern "C" fn rart_floor_z_at(handle: u32, x: f64, y: f64, max_z: f64) -> f6
     .unwrap_or(f64::NAN)
 }
 
+/// 真实 3D 网格胶囊碰撞 + 贴墙滑动 + 楼梯/二层看台爬升（结果写入 LAST_RESULT JSON `[x, y, foot_z]`）。
+#[no_mangle]
+pub extern "C" fn rart_try_move_listener(
+    handle: u32,
+    cur_x: f64,
+    cur_y: f64,
+    cur_foot_z: f64,
+    target_x: f64,
+    target_y: f64,
+) -> i32 {
+    with_engine(handle, |eng| {
+        let next = try_move_on_mesh(&eng.bundle, cur_x, cur_y, cur_foot_z, target_x, target_y);
+        let json = serde_json::to_vec(&next).unwrap_or_default();
+        set_result_bytes(json);
+        0
+    })
+    .unwrap_or(-1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1445,6 +1668,50 @@ mod tests {
             std::str::from_utf8(slice::from_raw_parts(rart_result_ptr(), mesh_len)).unwrap()
         };
         assert!(mesh_str.contains("\"stage_back_wall\":{\"center_bevy\""), "未导出 stage_back_wall 平面");
+        // 验证舞台中央后墙贴图严格位于前悬奶油声学面板（x = -6.325 -> z_bevy = 6.325）前方而非夹层后方
+        let export_val: serde_json::Value = serde_json::from_str(mesh_str).unwrap();
+        let sbw = &export_val["stage_back_wall"];
+        let sbw_z_bevy = sbw["center_bevy"][2].as_f64().unwrap();
+        println!("STAGE_BACK_WALL_CENTER_BEVY: {:?}", sbw["center_bevy"]);
+        assert!(
+            sbw_z_bevy < 6.31,
+            "stage_back_wall z_bevy={sbw_z_bevy:.3} 埋入了前悬面板 (6.325) 后方！"
+        );
+
+        // 验证真实网格漫游：从左侧楼梯 [-0.34, -11.5, 1.75] 一路走上二层看台（无空气墙、不被推落）
+        let mut px = -0.34f64;
+        let mut py = -11.5f64;
+        let mut pfz = 1.75f64;
+        for _ in 0..320 {
+            // 沿楼梯斜向 +X、微向外壁贴墙上行（每步 0.08 m）
+            assert_eq!(rart_try_move_listener(h, px, py, pfz, px + 0.08, py - 0.015), 0);
+            let res: [f64; 3] = serde_json::from_slice(unsafe {
+                slice::from_raw_parts(rart_result_ptr(), rart_result_len())
+            })
+            .unwrap();
+            px = res[0];
+            py = res[1];
+            pfz = res[2];
+        }
+        println!("STAIR_CLIMB_END: x={px:.2}, y={py:.2}, foot_z={pfz:.2}");
+        assert!(px > 16.0 && pfz > 5.0, "沿侧楼梯应能顺利登顶二层看台，实际止步于 ({px:.2}, {py:.2}, z={pfz:.2})");
+
+        // 验证真实外墙碰撞有效（无法穿透外墙跑到 y = -18）
+        let mut wx = 8.5f64;
+        let mut wy = 0.0f64;
+        let mut wfz = -0.14f64;
+        for _ in 0..260 {
+            assert_eq!(rart_try_move_listener(h, wx, wy, wfz, wx, wy - 0.10), 0);
+            let res: [f64; 3] = serde_json::from_slice(unsafe {
+                slice::from_raw_parts(rart_result_ptr(), rart_result_len())
+            })
+            .unwrap();
+            wx = res[0];
+            wy = res[1];
+            wfz = res[2];
+        }
+        println!("WALL_STOP_TEST: x={wx:.2}, y={wy:.2}, foot_z={wfz:.2}");
+        assert!(wy > -14.5, "外墙碰撞失效，穿透到了 y={wy:.2}");
 
         // 测量新方案：后台 Worker compute_early_snapshot + AudioWorklet 原位 apply_early_snapshot
         let t_comp = std::time::Instant::now();

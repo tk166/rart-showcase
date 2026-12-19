@@ -155,6 +155,12 @@ export class RartWasmHost {
     return Number.isFinite(z) ? z : null;
   }
 
+  tryMoveListener(curX, curY, curFootZ, targetX, targetY) {
+    const rc = this.exports.rart_try_move_listener(this.handle, curX, curY, curFootZ, targetX, targetY);
+    if (rc !== 0) return [curX, curY, curFootZ];
+    return this.readResultJson() || [curX, curY, curFootZ];
+  }
+
   computeEarlySnapshotBytes(x, y, z) {
     const rc = this.exports.rart_compute_early_snapshot(this.handle, x, y, z);
     if (rc !== 0) return null;

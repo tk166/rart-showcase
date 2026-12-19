@@ -1013,12 +1013,15 @@ function mainLoop(nowMs) {
     const vx = (fwd * cy - strafe * sy) * speed * dt;
     const vy = (fwd * sy + strafe * cy) * speed * dt;
 
-    // Keep safely inside CR4 splayed interior wall bounds
-    const nx = Math.max(-5.8, Math.min(20.5, state.eyeRart[0] + vx));
-    const maxY = 10.2 + Math.max(0, nx) * 0.14;
-    const ny = Math.max(-maxY, Math.min(maxY, state.eyeRart[1] + vy));
-    const fz = state.wasmHost.floorZAt(nx, ny, state.footZ + 1.2);
-    if (fz !== null) state.footZ = state.footZ + (fz - state.footZ) * Math.min(1, dt * 14);
+    // Real 3D acoustic mesh capsule collision + wall sliding + stair/balcony climbing
+    const [nx, ny, targetFz] = state.wasmHost.tryMoveListener(
+      state.eyeRart[0],
+      state.eyeRart[1],
+      state.footZ,
+      state.eyeRart[0] + vx,
+      state.eyeRart[1] + vy
+    );
+    state.footZ = state.footZ + (targetFz - state.footZ) * Math.min(1, dt * 16);
     state.eyeRart = [nx, ny, state.footZ + 1.65];
     commitListenerMove(false);
   }
@@ -1102,7 +1105,7 @@ function bindEvents() {
 
   $("sl-gain").oninput = (e) => {
     state.gainDb = parseFloat(e.target.value);
-    $("val-gain").textContent = state.gainDb.toFixed(1);
+    $("val-gain").textContent = `${state.gainDb > 0 ? "+" : ""}${state.gainDb.toFixed(1)}`;
     state.workletNode?.port.postMessage({ type: "gain", gainDb: state.gainDb });
   };
 
